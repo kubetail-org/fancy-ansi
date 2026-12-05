@@ -135,11 +135,13 @@ fancyAnsi.toRuns('a \x1b[1mbold\x1b[0m \x1b]8;;https://example.com\x07link\x1b]8
 //   { text: 'a ' },
 //   { text: 'bold', style: { 'font-weight': 'var(--ansi-bold-font-weight, 600)' } },
 //   { text: ' ' },
-//   { text: 'link', href: 'https://example.com' },
+//   { text: 'link', href: 'https://example.com', linkStart: true },
 // ]
 ```
 
 Each run matches one span or link that `toHtml()` emits. `text` is not escaped. `style` maps CSS property names to values and is absent on unstyled text. `href` follows the [Hyperlinks](#hyperlinks) rules: it is set only with the `hyperlinks` option, and only to an `http:` or `https:` URL.
+
+A link can span several runs, for example when its text changes style. `linkStart` is `true` on the first run of each link and absent on the rest. Two adjacent links to the same URL each start with a `linkStart` run, so use it rather than `href` to tell where one link ends and the next begins.
 
 ## Output size
 
@@ -345,7 +347,7 @@ FancyAnsi
   toRuns(input)
     * @param {string} input - The input string
     * @returns {AnsiRun[]} Runs of text with one style and one link each (see "Styled runs")
-    * AnsiRun: { text: string, style?: Record<string, string>, href?: string }
+    * AnsiRun: { text: string, style?: Record<string, string>, href?: string, linkStart?: true }
 
 Example:
 

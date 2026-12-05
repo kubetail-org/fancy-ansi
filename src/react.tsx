@@ -52,14 +52,14 @@ export const AnsiHtml = ({ className, hyperlinks, style, text = '' }: AnsiHtmlPr
   // constructing FancyAnsi is cheap, so a fresh one per render tracks `hyperlinks`
   const runs = new FancyAnsi({ hyperlinks }).toRuns(text);
 
-  // Like toHtml(), styled runs nest inside links. Consecutive runs with the
-  // same href share one link.
+  // Like toHtml(), styled runs nest inside links. A link holds the run that
+  // starts it and the linked runs after it.
   type Group = { key: number; href?: string; nodes: ReactNode[] };
   const groups: Group[] = [];
   let group: Group | undefined;
   runs.forEach((run, i) => {
     const node = renderRun(run, i);
-    if (group && group.href === run.href) {
+    if (group && !run.linkStart && group.href === run.href) {
       group.nodes.push(node);
     } else {
       group = { key: i, href: run.href, nodes: [node] };

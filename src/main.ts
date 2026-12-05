@@ -296,6 +296,8 @@ export type AnsiRun = {
   style?: Record<string, string>;
   /** An http(s) URL. Only set when `hyperlinks` is on. */
   href?: string;
+  /** Set on the first run of each link, so adjacent links to the same URL stay apart */
+  linkStart?: true;
 };
 
 // Attributes shared by every `<a>` tag. `rel` is fixed; the consumer picks the rest.
@@ -398,6 +400,7 @@ export class FancyAnsi {
     const runs: AnsiRun[] = [];
     let run: AnsiRun | undefined;
     let href: string | undefined;
+    let linkStart = false;
 
     for (const packet of new Parser(input)) {
       switch (packet.kind) {
@@ -407,6 +410,8 @@ export class FancyAnsi {
             run = { text: '' };
             if (attrs.size) run.style = attrs.toObject();
             if (href) run.href = href;
+            if (linkStart) run.linkStart = true;
+            linkStart = false;
             runs.push(run);
           }
           run.text += packet.text;
@@ -425,6 +430,7 @@ export class FancyAnsi {
 
           run = undefined;
           href = url;
+          linkStart = url !== undefined;
           break;
         }
         case PacketKind.ESC:
