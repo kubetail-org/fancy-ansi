@@ -128,6 +128,7 @@ describe('AnsiHtml matches toHtml()', () => {
     '\x1b[11malt font\x1b[58;5;1mdeco color\x1b[8mhidden',
     'a \x1b]8;;https://example.com\x07link \x1b[1mbold link\x1b[0m\x1b]8;;\x07 b',
     '\x1b[31m\x1b]8;;https://a.com\x07a\x1b]8;;https://b.com\x07b\x1b]8;;\x07c',
+    '\x1b]8;;https://a.com\x07one\x1b]8;;\x07\x1b]8;;https://a.com\x07two\x1b]8;;\x07',
     '\x1b]8;;javascript:alert(1)\x07<b>link</b>\x1b]8;;\x07',
   ])('%j', (text) => {
     const hyperlinks = { target: '_blank', className: 'link' };

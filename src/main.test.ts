@@ -524,7 +524,7 @@ describe('FancyAnsi.toRuns()', () => {
   it('returns links', () => {
     expect(withLinks.toRuns('see \x1b]8;;https://x/?a=1&b=2\x07link\x1b]8;;\x07 after')).toEqual([
       { text: 'see ' },
-      { text: 'link', href: 'https://x/?a=1&b=2' },
+      { text: 'link', href: 'https://x/?a=1&b=2', linkStart: true },
       { text: ' after' },
     ]);
   });
@@ -532,22 +532,36 @@ describe('FancyAnsi.toRuns()', () => {
   it('splits runs where a link opens or closes inside styled text', () => {
     expect(withLinks.toRuns('\x1b[1ma\x1b]8;;https://x/\x07b\x1b]8;;\x07c')).toEqual([
       { text: 'a', style: bold },
-      { text: 'b', style: bold, href: 'https://x/' },
+      { text: 'b', style: bold, href: 'https://x/', linkStart: true },
       { text: 'c', style: bold },
     ]);
   });
 
   it('splits runs where a new link opens', () => {
     expect(withLinks.toRuns('\x1b]8;;https://a/\x07a\x1b]8;;https://b/\x07b')).toEqual([
-      { text: 'a', href: 'https://a/' },
-      { text: 'b', href: 'https://b/' },
+      { text: 'a', href: 'https://a/', linkStart: true },
+      { text: 'b', href: 'https://b/', linkStart: true },
+    ]);
+  });
+
+  it('marks the start of each link when adjacent links share a url', () => {
+    expect(withLinks.toRuns('\x1b]8;;https://a/\x07a\x1b]8;;\x07\x1b]8;;https://a/\x07b')).toEqual([
+      { text: 'a', href: 'https://a/', linkStart: true },
+      { text: 'b', href: 'https://a/', linkStart: true },
+    ]);
+  });
+
+  it('marks only the first run of a link', () => {
+    expect(withLinks.toRuns('\x1b]8;;https://x/\x07a\x1b[1mb\x1b]8;;\x07')).toEqual([
+      { text: 'a', href: 'https://x/', linkStart: true },
+      { text: 'b', style: bold, href: 'https://x/' },
     ]);
   });
 
   it('closes a link when an unsafe link opens', () => {
     expect(
       withLinks.toRuns('\x1b]8;;https://a/\x07a\x1b]8;;javascript:alert(1)\x07b\x1b]8;;\x07c'),
-    ).toEqual([{ text: 'a', href: 'https://a/' }, { text: 'bc' }]);
+    ).toEqual([{ text: 'a', href: 'https://a/', linkStart: true }, { text: 'bc' }]);
   });
 
   it.each(['javascript:alert(1)', 'data:text/html,<b>', '//example.com', 'http://'])(
@@ -584,20 +598,33 @@ describe('FancyAnsi.toRuns()', () => {
         })
         .join('');
 
-    // The link each character of text sits in, from toHtml() output
-    const hrefsFromHtml = (html: string) => {
-      const hrefs: (string | undefined)[] = [];
+    // The link each character of text sits in, and whether it is the link's
+    // first character, from toHtml() output
+    const linksFromHtml = (html: string) => {
+      const links: [string | undefined, boolean][] = [];
       let href: string | undefined;
+      let start = false;
       for (const [token, url] of html.matchAll(/<a href="([^"]*)"[^>]*>|<[^>]*>|&[^;]*;|[^<&]/g)) {
-        if (url !== undefined) href = unescape(url);
-        else if (token === '</a>') href = undefined;
-        else if (!token.startsWith('<')) hrefs.push(href);
+        if (url !== undefined) {
+          href = unescape(url);
+          start = true;
+        } else if (token === '</a>') {
+          href = undefined;
+        } else if (!token.startsWith('<')) {
+          links.push([href, start && href !== undefined]);
+          start = false;
+        }
       }
-      return hrefs;
+      return links;
     };
 
-    const hrefsFromRuns = (runs: AnsiRun[]) =>
-      runs.flatMap(({ text, href }) => Array.from({ length: text.length }, () => href));
+    const linksFromRuns = (runs: AnsiRun[]) =>
+      runs.flatMap(({ text, href, linkStart }) =>
+        Array.from({ length: text.length }, (_, i): [string | undefined, boolean] => [
+          href,
+          i === 0 && linkStart === true,
+        ]),
+      );
 
     const failures: string[] = [];
     for (const input of randomInputs(92, 2000)) {
@@ -607,7 +634,7 @@ describe('FancyAnsi.toRuns()', () => {
         if (
           runs.some((run) => run.text === '') ||
           spansHtml(runs) !== html.replaceAll(/<a [^>]*>|<\/a>/g, '') ||
-          JSON.stringify(hrefsFromRuns(runs)) !== JSON.stringify(hrefsFromHtml(html))
+          JSON.stringify(linksFromRuns(runs)) !== JSON.stringify(linksFromHtml(html))
         ) {
           failures.push(input);
         }
