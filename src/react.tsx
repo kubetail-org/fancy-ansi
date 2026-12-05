@@ -12,10 +12,11 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import type { CSSProperties } from 'react';
+import { Fragment } from 'react';
+import type { CSSProperties, ReactNode } from 'react';
 
 import { FancyAnsi } from '@/main';
-import type { FancyAnsiOptions } from '@/main';
+import type { AnsiRun, FancyAnsiOptions } from '@/main';
 
 export type AnsiHtmlProps = {
   className?: string;
@@ -24,11 +25,65 @@ export type AnsiHtmlProps = {
   style?: CSSProperties;
 };
 
-export const AnsiHtml = ({ className, hyperlinks, style, text = '' }: AnsiHtmlProps) => (
+// React sets `style` through the CSSOM, which wants camelCase names
+function toCSSProperties(style: Record<string, string>): CSSProperties {
+  const props: Record<string, string> = {};
+  for (const [name, value] of Object.entries(style)) {
+    props[name.replaceAll(/-([a-z])/g, (_, c: string) => c.toUpperCase())] = value;
+  }
+  return props;
+}
+
+function renderRun({ text, style }: AnsiRun, key: number): ReactNode {
+  if (!style) return text;
+  // Styles mix shorthands and longhands (text-decoration and its color), which
+  // React can't update one property at a time. Keying on the style makes a
+  // changed style mount a new span.
+  return (
+    <span key={`${key}:${Object.values(style).join(';')}`} style={toCSSProperties(style)}>
+      {text}
+    </span>
+  );
+}
+
+export const AnsiHtml = ({ className, hyperlinks, style, text = '' }: AnsiHtmlProps) => {
+  const { target, className: linkClassName } = hyperlinks && hyperlinks !== true ? hyperlinks : {};
+
   // constructing FancyAnsi is cheap, so a fresh one per render tracks `hyperlinks`
-  <span
-    className={className}
-    style={style}
-    dangerouslySetInnerHTML={{ __html: new FancyAnsi({ hyperlinks }).toHtml(text) }}
-  />
-);
+  const runs = new FancyAnsi({ hyperlinks }).toRuns(text);
+
+  // Like toHtml(), styled runs nest inside links. Consecutive runs with the
+  // same href share one link.
+  type Group = { key: number; href?: string; nodes: ReactNode[] };
+  const groups: Group[] = [];
+  let group: Group | undefined;
+  runs.forEach((run, i) => {
+    const node = renderRun(run, i);
+    if (group && group.href === run.href) {
+      group.nodes.push(node);
+    } else {
+      group = { key: i, href: run.href, nodes: [node] };
+      groups.push(group);
+    }
+  });
+
+  return (
+    <span className={className} style={style}>
+      {groups.map(({ key, href, nodes }) =>
+        href ? (
+          <a
+            key={key}
+            href={href}
+            rel="noopener noreferrer nofollow"
+            target={target || undefined}
+            className={linkClassName || undefined}
+          >
+            {nodes}
+          </a>
+        ) : (
+          <Fragment key={key}>{nodes}</Fragment>
+        ),
+      )}
+    </span>
+  );
+};
