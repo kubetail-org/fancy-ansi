@@ -15,6 +15,7 @@
 import { render } from '@testing-library/react';
 import React from 'react';
 
+import { FancyAnsi } from './main';
 import { AnsiHtml } from './react';
 
 describe('AnsiHtml', () => {
@@ -42,6 +43,14 @@ describe('AnsiHtml', () => {
     const link = container.querySelector('a');
     expect(link?.getAttribute('href')).toEqual('https://example.com');
     expect(link?.textContent).toEqual('link');
+  });
+
+  it('treats null hyperlinks as disabled', () => {
+    const x = '\x1b]8;;https://example.com\x07link\x1b]8;;\x07';
+    // @ts-expect-error JavaScript consumers can pass null
+    const { container } = render(<AnsiHtml hyperlinks={null} text={x} />);
+    expect(container.querySelector('a')).toBeNull();
+    expect(container.textContent).toEqual('link');
   });
 
   it('passes through hyperlink options', () => {
@@ -82,5 +91,51 @@ describe('AnsiHtml', () => {
       expect(el.tagName).toEqual('SPAN');
       expect(el.getAttributeNames()).toEqual(['style']);
     });
+  });
+
+  it('replaces a span whose style changes on rerender', () => {
+    // Updating the span in place would clear the text-decoration shorthand,
+    // which also clears text-decoration-color
+    const underlined = '\x1b[4;58;5;1mx';
+    const notUnderlined = '\x1b[58;5;1mx';
+    const { container, rerender } = render(<AnsiHtml text={underlined} />);
+    const before = container.querySelector('span span');
+    rerender(<AnsiHtml text={notUnderlined} />);
+    const after = container.querySelector('span span');
+    expect(after).not.toBe(before);
+    expect(after?.getAttribute('style')).toEqual(
+      'text-decoration-color: var(--ansi-red, #cc0000);',
+    );
+  });
+});
+
+describe('AnsiHtml matches toHtml()', () => {
+  // Compare parsed DOM, so attribute and style serialization differences don't count
+  const describeNode = (node: Node): unknown => {
+    if (!(node instanceof HTMLElement)) return node.textContent;
+    const attrs: Record<string, string> = {};
+    for (const name of node.getAttributeNames()) {
+      attrs[name] = name === 'style' ? node.style.cssText : node.getAttribute(name)!;
+    }
+    return { tag: node.tagName, attrs, children: Array.from(node.childNodes, describeNode) };
+  };
+
+  it.each([
+    'plain text',
+    '\x1b[1mbold\x1b[0m plain \x1b[31;42mred on green\x1b[0m',
+    '\x1b[38;5;208m256\x1b[48;2;1;2;3m rgb\x1b[0m',
+    '\x1b[1;2;3;4;9;53mmany\x1b[21mdouble\x1b[51mframe\x1b[73msup\x1b[0m',
+    '\x1b[11malt font\x1b[58;5;1mdeco color\x1b[8mhidden',
+    'a \x1b]8;;https://example.com\x07link \x1b[1mbold link\x1b[0m\x1b]8;;\x07 b',
+    '\x1b[31m\x1b]8;;https://a.com\x07a\x1b]8;;https://b.com\x07b\x1b]8;;\x07c',
+    '\x1b]8;;javascript:alert(1)\x07<b>link</b>\x1b]8;;\x07',
+  ])('%j', (text) => {
+    const hyperlinks = { target: '_blank', className: 'link' };
+    const { container } = render(<AnsiHtml hyperlinks={hyperlinks} text={text} />);
+    const expected = document.createElement('span');
+    expected.innerHTML = new FancyAnsi({ hyperlinks }).toHtml(text);
+    expected.normalize();
+    container.normalize();
+    expect(describeNode(container.firstChild!)).toEqual(describeNode(expected));
   });
 });

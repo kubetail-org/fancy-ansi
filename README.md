@@ -315,6 +315,8 @@ export const ExampleComponent = () => {
 };
 ```
 
+`AnsiHtml` builds its output from [`toRuns()`](#styled-runs) as React elements. It never sets `innerHTML` or uses `dangerouslySetInnerHTML`, so it works on pages that require [Trusted Types](https://developer.mozilla.org/en-US/docs/Web/API/Trusted_Types_API). In the browser, React applies styles through the CSSOM, so it also works without `style-src-attr 'unsafe-inline'`. Server rendering writes styles as `style` attributes, so server-rendered output needs `style-src-attr 'unsafe-inline'`.
+
 ## Examples
 
 You can see some example implementations in the [`examples/`](examples/) directory:
