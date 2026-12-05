@@ -133,6 +133,19 @@ export class StyleAttrs {
   }
 
   /**
+   * Convert object to a map of CSS property names to values
+   * @returns {Record<string, string>} The attributes `toString()` emits, in the same order
+   */
+  public toObject(): Record<string, string> {
+    const obj: Record<string, string> = {};
+    this.attrArray.forEach((value, i) => {
+      if (value === undefined) return;
+      obj[nameMap[i]] = value;
+    });
+    return obj;
+  }
+
+  /**
    * Set attribute at `key` to `value`
    * @param {StyleAttrsKeys} key
    * @param {string} value

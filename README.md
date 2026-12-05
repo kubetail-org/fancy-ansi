@@ -121,6 +121,26 @@ Links have no inline styles, so your page's CSS decides how they look. SGR codes
 
 **Enable this only if you trust the input.** The URL comes from the input, so link text can show one URL while the link points to another. If you render output you don't control, such as logs, leave this option off.
 
+## Styled runs
+
+`toRuns()` reads input the same way as `toHtml()`, but returns text and styles instead of an HTML string. Use it to render elements yourself, for example under a Content Security Policy that blocks inline `style` attributes.
+
+```typescript
+import { FancyAnsi } from 'fancy-ansi';
+
+const fancyAnsi = new FancyAnsi({ hyperlinks: true });
+
+fancyAnsi.toRuns('a \x1b[1mbold\x1b[0m \x1b]8;;https://example.com\x07link\x1b]8;;\x07');
+// => [
+//   { text: 'a ' },
+//   { text: 'bold', style: { 'font-weight': 'var(--ansi-bold-font-weight, 600)' } },
+//   { text: ' ' },
+//   { text: 'link', href: 'https://example.com' },
+// ]
+```
+
+Each run matches one span or link that `toHtml()` emits. `text` is not escaped. `style` maps CSS property names to values and is absent on unstyled text. `href` follows the [Hyperlinks](#hyperlinks) rules: it is set only with the `hyperlinks` option, and only to an `http:` or `https:` URL.
+
 ## Output size
 
 `toHtml()` output can be many times the size of its input. Each run of text after an SGR sequence gets a new `<span>` with the full style, even when the style did not change. A 5-byte input such as `\x1b[1mx` can emit hundreds of bytes.
@@ -319,6 +339,11 @@ FancyAnsi
     * @param {string} input - The input string
     * @returns {string} Browser-safe HTML string containing stylized ANSI content
     * Output can be up to 95x the input length (see "Output size")
+
+  toRuns(input)
+    * @param {string} input - The input string
+    * @returns {AnsiRun[]} Runs of text with one style and one link each (see "Styled runs")
+    * AnsiRun: { text: string, style?: Record<string, string>, href?: string }
 
 Example:
 

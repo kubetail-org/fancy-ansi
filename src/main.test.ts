@@ -12,7 +12,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import escape from 'escape-html';
+
 import { FancyAnsi, hasAnsi, stripAnsi } from './main';
+import type { AnsiRun } from './main';
 
 // Everything `toHtml()` may emit: escaped text, spans with a fixed style alphabet and http(s) links
 const safeHtmlRegex =
@@ -25,6 +28,76 @@ function prng(seed: number) {
     state = (state * 48271) % 2147483647;
     return state / 2147483647;
   };
+}
+
+// Random input built from the pieces that tend to break converters: html
+// payloads, SGR codes, extended colors, links and stray escapes
+function randomInputs(seed: number, count: number): string[] {
+  const random = prng(seed);
+  const pick = (items: string[]) => items[Math.floor(random() * items.length)];
+  const repeat = (fn: () => string, max: number) =>
+    Array.from({ length: Math.floor(random() * max) }, fn);
+
+  const payloads = [
+    'x',
+    ' ',
+    '<script>',
+    '<',
+    '>',
+    '"',
+    "'",
+    '&',
+    '=',
+    'onclick=',
+    'javascript:',
+    '</span>',
+    '<span style="',
+    '\x01',
+    '\u00e9',
+  ];
+  const params = [
+    '',
+    '0',
+    '1',
+    '2',
+    '3',
+    '4',
+    '5',
+    '9',
+    '24',
+    '31',
+    '38',
+    '48',
+    '58',
+    '99',
+    '255',
+    '999',
+    '"><script>',
+    ' onclick=',
+  ];
+  const urls = [
+    '',
+    'https://x/',
+    'http://x/?a=1&b=2',
+    'https://x/"onclick="',
+    "https://x/'><script>",
+    'javascript:alert(1)',
+    'data:text/html,<b>',
+    'x',
+  ];
+  const terminators = ['\x07', '\x1b\\', ''];
+  const pieces = [
+    () => pick(payloads),
+    () => `\x1b[${repeat(() => pick(params), 6).join(';')}${pick(['m', 'm', 'K', ''])}`,
+    () =>
+      `\x1b[${pick(['38', '48', '58'])};${pick(['2', '5'])};${repeat(() => pick(params), 4).join(';')}m`,
+    () =>
+      `\x1b]8;;${pick(payloads)}${pick(terminators)}${pick(payloads)}\x1b]8;;${pick(terminators)}`,
+    () => `\x1b]8;;${pick(urls)}${pick(terminators)}`,
+    () => pick(['\x1b', '\x1b(B', '\x1b]', '\x1b\\', '\x07']),
+  ];
+
+  return Array.from({ length: count }, () => repeat(() => pick(pieces)(), 20).join(''));
 }
 
 describe('FancyAnsi', () => {
@@ -376,79 +449,169 @@ describe('FancyAnsi with untrusted input', () => {
   });
 
   it('only emits escaped text, styled spans and http(s) links for random input', () => {
-    const random = prng(34);
-    const pick = (items: string[]) => items[Math.floor(random() * items.length)];
-    const repeat = (fn: () => string, max: number) =>
-      Array.from({ length: Math.floor(random() * max) }, fn);
-
-    const payloads = [
-      'x',
-      ' ',
-      '<script>',
-      '<',
-      '>',
-      '"',
-      "'",
-      '&',
-      '=',
-      'onclick=',
-      'javascript:',
-      '</span>',
-      '<span style="',
-      '\x01',
-      '\u00e9',
-    ];
-    const params = [
-      '',
-      '0',
-      '1',
-      '2',
-      '3',
-      '4',
-      '5',
-      '9',
-      '24',
-      '31',
-      '38',
-      '48',
-      '58',
-      '99',
-      '255',
-      '999',
-      '"><script>',
-      ' onclick=',
-    ];
-    const urls = [
-      '',
-      'https://x/',
-      'http://x/?a=1&b=2',
-      'https://x/"onclick="',
-      "https://x/'><script>",
-      'javascript:alert(1)',
-      'data:text/html,<b>',
-      'x',
-    ];
-    const terminators = ['\x07', '\x1b\\', ''];
-    const pieces = [
-      () => pick(payloads),
-      () => `\x1b[${repeat(() => pick(params), 6).join(';')}${pick(['m', 'm', 'K', ''])}`,
-      () =>
-        `\x1b[${pick(['38', '48', '58'])};${pick(['2', '5'])};${repeat(() => pick(params), 4).join(';')}m`,
-      () =>
-        `\x1b]8;;${pick(payloads)}${pick(terminators)}${pick(payloads)}\x1b]8;;${pick(terminators)}`,
-      () => `\x1b]8;;${pick(urls)}${pick(terminators)}`,
-      () => pick(['\x1b', '\x1b(B', '\x1b]', '\x1b\\', '\x07']),
-    ];
-
     const converters = [
       fancyAnsi,
       new FancyAnsi({ hyperlinks: true }),
       new FancyAnsi({ hyperlinks: { target: '_blank"onclick="', className: "'><script>" } }),
     ];
     const failures: string[] = [];
-    for (let i = 0; i < 5000; i += 1) {
-      const input = repeat(() => pick(pieces)(), 20).join('');
+    for (const input of randomInputs(34, 5000)) {
       if (converters.some((c) => !safeHtmlRegex.test(c.toHtml(input)))) failures.push(input);
+    }
+
+    expect(failures).toEqual([]);
+  });
+});
+
+describe('FancyAnsi.toRuns()', () => {
+  const fancyAnsi = new FancyAnsi();
+  const withLinks = new FancyAnsi({ hyperlinks: true });
+  const bold = { 'font-weight': 'var(--ansi-bold-font-weight, 600)' };
+  const red = { color: 'var(--ansi-red, #cc0000)' };
+
+  it.each([
+    ['', []],
+    ['<b>&"', [{ text: '<b>&"' }]],
+    ['one\x9b1mtwo', [{ text: 'one\x9b1mtwo' }]],
+  ])('returns input without ESC as one unstyled run: %j', (input, expected) => {
+    expect(fancyAnsi.toRuns(input)).toEqual(expected);
+  });
+
+  it('returns styled runs', () => {
+    expect(fancyAnsi.toRuns('a\x1b[1mb\x1b[31mc\x1b[0md')).toEqual([
+      { text: 'a' },
+      { text: 'b', style: bold },
+      { text: 'c', style: { ...bold, ...red } },
+      { text: 'd' },
+    ]);
+  });
+
+  it('starts a new run on every SGR packet in styled text, like toHtml() spans', () => {
+    expect(fancyAnsi.toRuns('\x1b[1ma\x1b[1mb')).toEqual([
+      { text: 'a', style: bold },
+      { text: 'b', style: bold },
+    ]);
+  });
+
+  it('keeps unstyled text in one run across SGR packets', () => {
+    expect(fancyAnsi.toRuns('a\x1b[0mb\x1b[39mc')).toEqual([{ text: 'abc' }]);
+  });
+
+  it('skips adjacent SGR packets and trailing styles', () => {
+    expect(fancyAnsi.toRuns('\x1b[0m\x1b[1m\x1b[3m\x1b[23mx\x1b[0m\x1b[31m')).toEqual([
+      { text: 'x', style: bold },
+    ]);
+  });
+
+  it('gives each run its own style object', () => {
+    const [a, b] = fancyAnsi.toRuns('\x1b[1ma\x1b[1mb');
+    expect(a.style).not.toBe(b.style);
+  });
+
+  it.each([
+    ['a\x1b[1', [{ text: 'a[1' }]],
+    ['a\x1b]8;;https://x/', [{ text: 'a]8;;https://x/' }]],
+    ['a\x1b[é b', [{ text: 'a[é b' }]],
+    ['a\x1b[2Kb\x1b(Bc', [{ text: 'abc' }]],
+  ])('handles unterminated and non-SGR sequences like toHtml(): %j', (input, expected) => {
+    expect(fancyAnsi.toRuns(input)).toEqual(expected);
+  });
+
+  it('ignores links when hyperlinks is off', () => {
+    expect(fancyAnsi.toRuns('\x1b]8;;https://x/\x07link\x1b]8;;\x07')).toEqual([{ text: 'link' }]);
+  });
+
+  it('returns links', () => {
+    expect(withLinks.toRuns('see \x1b]8;;https://x/?a=1&b=2\x07link\x1b]8;;\x07 after')).toEqual([
+      { text: 'see ' },
+      { text: 'link', href: 'https://x/?a=1&b=2' },
+      { text: ' after' },
+    ]);
+  });
+
+  it('splits runs where a link opens or closes inside styled text', () => {
+    expect(withLinks.toRuns('\x1b[1ma\x1b]8;;https://x/\x07b\x1b]8;;\x07c')).toEqual([
+      { text: 'a', style: bold },
+      { text: 'b', style: bold, href: 'https://x/' },
+      { text: 'c', style: bold },
+    ]);
+  });
+
+  it('splits runs where a new link opens', () => {
+    expect(withLinks.toRuns('\x1b]8;;https://a/\x07a\x1b]8;;https://b/\x07b')).toEqual([
+      { text: 'a', href: 'https://a/' },
+      { text: 'b', href: 'https://b/' },
+    ]);
+  });
+
+  it('closes a link when an unsafe link opens', () => {
+    expect(
+      withLinks.toRuns('\x1b]8;;https://a/\x07a\x1b]8;;javascript:alert(1)\x07b\x1b]8;;\x07c'),
+    ).toEqual([{ text: 'a', href: 'https://a/' }, { text: 'bc' }]);
+  });
+
+  it.each(['javascript:alert(1)', 'data:text/html,<b>', '//example.com', 'http://'])(
+    'drops non-http(s) urls: %j',
+    (url) => {
+      expect(withLinks.toRuns(`\x1b]8;;${url}\x07link\x1b]8;;\x07`)).toEqual([{ text: 'link' }]);
+    },
+  );
+
+  it('ignores a dangling link close', () => {
+    expect(withLinks.toRuns('a\x1b]8;;\x07b')).toEqual([{ text: 'ab' }]);
+  });
+
+  it('reads random input the same way as toHtml()', () => {
+    const entities: Record<string, string> = {
+      '&lt;': '<',
+      '&gt;': '>',
+      '&quot;': '"',
+      '&#39;': "'",
+      '&amp;': '&',
+    };
+    const unescape = (html: string) => html.replaceAll(/&[^;]*;/g, (e) => entities[e]);
+
+    // The spans and text toHtml() emits, without links
+    const spansHtml = (runs: AnsiRun[]) =>
+      runs
+        .map(({ text, style }) => {
+          const html = escape(text);
+          if (!style) return html;
+          const css = Object.entries(style)
+            .map(([k, v]) => `${k}:${v};`)
+            .join('');
+          return `<span style="${css}">${html}</span>`;
+        })
+        .join('');
+
+    // The link each character of text sits in, from toHtml() output
+    const hrefsFromHtml = (html: string) => {
+      const hrefs: (string | undefined)[] = [];
+      let href: string | undefined;
+      for (const [token, url] of html.matchAll(/<a href="([^"]*)"[^>]*>|<[^>]*>|&[^;]*;|[^<&]/g)) {
+        if (url !== undefined) href = unescape(url);
+        else if (token === '</a>') href = undefined;
+        else if (!token.startsWith('<')) hrefs.push(href);
+      }
+      return hrefs;
+    };
+
+    const hrefsFromRuns = (runs: AnsiRun[]) =>
+      runs.flatMap(({ text, href }) => Array.from({ length: text.length }, () => href));
+
+    const failures: string[] = [];
+    for (const input of randomInputs(92, 2000)) {
+      for (const converter of [fancyAnsi, withLinks]) {
+        const html = converter.toHtml(input);
+        const runs = converter.toRuns(input);
+        if (
+          runs.some((run) => run.text === '') ||
+          spansHtml(runs) !== html.replaceAll(/<a [^>]*>|<\/a>/g, '') ||
+          JSON.stringify(hrefsFromRuns(runs)) !== JSON.stringify(hrefsFromHtml(html))
+        ) {
+          failures.push(input);
+        }
+      }
     }
 
     expect(failures).toEqual([]);
