@@ -286,6 +286,18 @@ export type FancyAnsiOptions = {
   hyperlinks?: boolean | HyperlinkOptions;
 };
 
+/**
+ * A stretch of text with one style and one link, as `toRuns()` returns it
+ */
+export type AnsiRun = {
+  /** The text, unescaped */
+  text: string;
+  /** CSS property names and values. Absent on unstyled text. */
+  style?: Record<string, string>;
+  /** An http(s) URL. Only set when `hyperlinks` is on. */
+  href?: string;
+};
+
 // Attributes shared by every `<a>` tag. `rel` is fixed; the consumer picks the rest.
 function linkAttrs({ target, className }: HyperlinkOptions): string {
   let attrs = ' rel="noopener noreferrer nofollow"';
@@ -371,5 +383,56 @@ export class FancyAnsi {
     if (inLink) buffer += '</a>';
 
     return buffer;
+  }
+
+  /**
+   * Convert input string with ansi markup to styled runs of text. Each run
+   * matches a span or link that `toHtml()` emits for the same input.
+   * @param {string} input
+   * @returns {AnsiRun[]} The runs, in input order
+   */
+  public toRuns(input: string): AnsiRun[] {
+    if (!input.includes('\x1b')) return input ? [{ text: input }] : [];
+
+    const attrs: StyleAttrs = new StyleAttrs();
+    const runs: AnsiRun[] = [];
+    let run: AnsiRun | undefined;
+    let href: string | undefined;
+
+    for (const packet of new Parser(input)) {
+      switch (packet.kind) {
+        case PacketKind.Text:
+          // Runs open on the next text packet, like spans in toHtml()
+          if (!run) {
+            run = { text: '' };
+            if (attrs.size) run.style = attrs.toObject();
+            if (href) run.href = href;
+            runs.push(run);
+          }
+          run.text += packet.text;
+          break;
+        case PacketKind.SGR:
+          processSGRPacket(packet, attrs);
+          // toHtml() closes a span on every SGR packet but leaves unstyled text alone
+          if (run?.style || attrs.size) run = undefined;
+          break;
+        case PacketKind.OSCURL: {
+          if (!this.linkAttrs) break;
+
+          // an unsafe url closes the current link, like an empty one does
+          const url = isHttpUrl(packet.url) ? packet.url : undefined;
+          if (!url && !href) break;
+
+          run = undefined;
+          href = url;
+          break;
+        }
+        case PacketKind.ESC:
+        case PacketKind.Unknown:
+          break;
+      }
+    }
+
+    return runs;
   }
 }

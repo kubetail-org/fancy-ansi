@@ -133,6 +133,22 @@ describe('StyleAttrs', () => {
         expect(attrs.toString()).toEqual('background-color:green;color:red;');
       });
     });
+
+    describe('.toObject()', () => {
+      it('returns an empty object when object is empty', () => {
+        expect(new StyleAttrs().toObject()).toEqual({});
+      });
+
+      it('returns css property names and values in toString() order', () => {
+        const attrs = new StyleAttrs();
+        attrs.set(StyleAttrsKeys.Color, 'red');
+        attrs.set(StyleAttrsKeys.BackgroundColor, 'green');
+        expect(Object.entries(attrs.toObject())).toEqual([
+          ['background-color', 'green'],
+          ['color', 'red'],
+        ]);
+      });
+    });
   });
 
   describe('class methods', () => {
